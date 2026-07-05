@@ -527,6 +527,16 @@ async def retry_processing(
         if project.status.value not in ["failed", "completed", "processing", "pending"]:
             raise HTTPException(status_code=400, detail="Project is not in failed, completed, processing, or pending status")
         
+        # 检查重试次数限制
+        max_retries = getattr(project, 'max_retries', 5)
+        retry_count = getattr(project, 'retry_count', 0)
+        if retry_count >= max_retries:
+            raise HTTPException(status_code=400, detail=f"重试次数已达上限（{max_retries}次），请手动检查问题后再重试")
+        
+        # 重置重试计数（手动重试时重新开始计数）
+        project.retry_count = 0
+        project.error_message = None
+        
         # 重置项目状态
         project_service.update_project_status(project_id, "pending")
         
@@ -755,11 +765,18 @@ async def get_processing_status(
                 "total_steps": 6,
                 "step_name": "等待开始",
                 "progress": 0,
-                "error_message": None
+                "error_message": None,
+                "retry_count": getattr(project, 'retry_count', 0),
+                "max_retries": getattr(project, 'max_retries', 5)
             }
         
         # 获取处理状态
         status = processing_service.get_processing_status(project_id, str(latest_task.id))
+        
+        # 添加重试次数信息
+        status['retry_count'] = getattr(project, 'retry_count', 0)
+        status['max_retries'] = getattr(project, 'max_retries', 5)
+        status['error_message'] = getattr(project, 'error_message', None) or status.get('error_message')
         
         return status
     except Exception as e:
@@ -882,6 +899,58 @@ async def generate_project_thumbnail(
     except Exception as e:
         logger.error(f"生成项目缩略图失败: {e}")
         raise HTTPException(status_code=500, detail=f"生成缩略图失败: {str(e)}")
+
+
+@router.post("/{project_id}/upload-subtitle")
+async def upload_project_subtitle(
+    project_id: str,
+    srt_file: UploadFile = File(..., description="SRT subtitle file"),
+    project_service: ProjectService = Depends(get_project_service)
+):
+    """Upload subtitle file for an existing project."""
+    try:
+        # 获取项目信息
+        project = project_service.get(project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        # 验证字幕文件格式
+        if not srt_file.filename.lower().endswith('.srt'):
+            raise HTTPException(status_code=400, detail="Invalid subtitle file format. Must be .srt")
+        
+        # 获取项目目录
+        from ...core.path_utils import get_project_directory
+        project_dir = get_project_directory(project_id)
+        raw_dir = project_dir / "raw"
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        
+        # 保存字幕文件
+        srt_path = raw_dir / "input.srt"
+        with open(srt_path, "wb") as f:
+            content = await srt_file.read()
+            f.write(content)
+        
+        logger.info(f"字幕文件已上传并保存: {srt_path}")
+        
+        # 更新项目配置
+        if not project.processing_config:
+            project.processing_config = {}
+        project.processing_config["subtitle_path"] = str(srt_path)
+        project.processing_config["error_message"] = None
+        project_service.db.commit()
+        
+        return {
+            "success": True,
+            "message": "字幕文件上传成功",
+            "project_id": project_id,
+            "subtitle_path": str(srt_path)
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"上传字幕文件失败: {e}")
+        raise HTTPException(status_code=500, detail=f"上传字幕文件失败: {str(e)}")
 
 
 @router.get("/{project_id}/files/{filename}")

@@ -53,7 +53,9 @@ def run_async_notification(coro):
         finally:
             loop.close()
 
-@celery_app.task(bind=True, name='backend.tasks.processing.process_video_pipeline')
+MAX_RETRIES = 5
+
+@celery_app.task(bind=True, name='backend.tasks.processing.process_video_pipeline', max_retries=MAX_RETRIES)
 def process_video_pipeline(
     self,
     project_id: str,
@@ -72,35 +74,47 @@ def process_video_pipeline(
         处理结果
     """
     task_id = self.request.id
-    logger.info(f"开始处理视频流水线: {project_id}, 任务ID: {task_id}")
+    retry_count = self.request.retries
+    logger.info(f"开始处理视频流水线: {project_id}, 任务ID: {task_id}, 重试次数: {retry_count}/{MAX_RETRIES}")
     
     try:
         # 创建数据库会话
         db = SessionLocal()
         
         try:
-            # 创建任务记录
-            task = Task(
-                name=f"视频处理流水线",
-                description=f"处理项目 {project_id} 的完整视频流水线",
-                task_type=TaskType.VIDEO_PROCESSING,
-                project_id=project_id,
-                celery_task_id=task_id,
-                status=TaskStatus.RUNNING,
-                progress=0,
-                current_step="初始化",
-                total_steps=6
-            )
-            db.add(task)
+            # 获取或创建任务记录
+            task = db.query(Task).filter(Task.celery_task_id == task_id).first()
+            if not task:
+                task = Task(
+                    name=f"视频处理流水线",
+                    description=f"处理项目 {project_id} 的完整视频流水线",
+                    task_type=TaskType.VIDEO_PROCESSING,
+                    project_id=project_id,
+                    celery_task_id=task_id,
+                    status=TaskStatus.RUNNING,
+                    progress=0,
+                    current_step="初始化",
+                    total_steps=6
+                )
+                db.add(task)
+            
+            task.status = TaskStatus.RUNNING
+            task.progress = 0
+            task.current_step = "初始化"
             db.commit()
+            
+            # 更新项目重试次数
+            project = db.query(Project).filter(Project.id == project_id).first()
+            if project:
+                project.retry_count = retry_count
+                project.status = ProjectStatus.PROCESSING
+                project.updated_at = datetime.utcnow()
+                db.commit()
             
             # 发送开始通知
             run_async_notification(
                 notification_service.send_processing_start(project_id, task_id)
             )
-            
-            # 简化的进度系统不需要复杂的回调函数
-            # 新的进度系统会在流水线内部自动发送进度事件
             
             # 使用简化的Pipeline适配器
             from backend.services.simple_pipeline_adapter import create_simple_pipeline_adapter
@@ -118,7 +132,7 @@ def process_video_pipeline(
                 task.error_message = error_msg
                 task.result_data = result
                 
-                # 更新项目状态为失败
+                # 更新项目状态
                 project = db.query(Project).filter(Project.id == project_id).first()
                 if project:
                     project.status = ProjectStatus.FAILED
@@ -126,13 +140,6 @@ def process_video_pipeline(
                     logger.info(f"项目状态已更新为失败: {project_id}")
                 
                 db.commit()
-                
-                # 失败状态已由简化进度系统自动处理
-                
-                # 发送错误通知（兼容旧版本） - 已禁用WebSocket通知
-                # run_async_notification(
-                #     notification_service.send_processing_error(project_id, task_id, error_msg)
-                # )
                 
                 return {
                     "success": False,
@@ -157,13 +164,6 @@ def process_video_pipeline(
                     logger.info(f"项目状态已更新为已完成: {project_id}")
                 
                 db.commit()
-                
-                # 完成状态已由简化进度系统自动处理
-                
-                # 发送完成通知（兼容旧版本） - 已禁用WebSocket通知
-                # run_async_notification(
-                #     notification_service.send_processing_complete(project_id, task_id, result)
-                # )
             
             logger.info(f"视频流水线处理完成: {project_id}")
             return {
@@ -184,18 +184,21 @@ def process_video_pipeline(
         # 更新任务状态为失败
         try:
             db = SessionLocal()
+            
+            # 更新项目重试次数和错误信息
+            project = db.query(Project).filter(Project.id == project_id).first()
+            if project:
+                project.retry_count = retry_count
+                project.error_message = error_msg
+                project.status = ProjectStatus.FAILED
+                project.updated_at = datetime.utcnow()
+                logger.info(f"项目状态已更新为失败: {project_id}")
+            
             task = db.query(Task).filter(Task.celery_task_id == task_id).first()
             if task:
                 task.status = TaskStatus.FAILED
                 task.error_message = error_msg
-                
-                # 更新项目状态为失败
-                project = db.query(Project).filter(Project.id == project_id).first()
-                if project:
-                    project.status = ProjectStatus.FAILED
-                    project.updated_at = datetime.utcnow()
-                    logger.info(f"项目状态已更新为失败: {project_id}")
-                
+                task.progress = 0
                 db.commit()
             db.close()
         except Exception as db_error:
@@ -206,6 +209,12 @@ def process_video_pipeline(
             notification_service.send_processing_error(project_id, task_id, error_msg)
         )
         
+        # 如果还有重试机会，自动重试
+        if retry_count < MAX_RETRIES:
+            logger.info(f"项目 {project_id} 将在 5 秒后进行第 {retry_count + 1} 次重试")
+            raise self.retry(exc=e, countdown=5)
+        
+        logger.error(f"项目 {project_id} 已达到最大重试次数 {MAX_RETRIES}，停止自动重试")
         raise
 
 @celery_app.task(bind=True, name='backend.tasks.processing.process_single_step')

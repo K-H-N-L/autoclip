@@ -238,13 +238,8 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project, onDelete, onRetry, o
     processingConfig: project.processing_config
   })
 
-  // 自动启动pending状态的项目（但不包括下载中的项目）
-  useEffect(() => {
-    if (project.status === 'pending' && !isRetrying && !isDownloading) {
-      console.log(`检测到pending状态项目，自动启动处理: ${project.id}`)
-      handleRetry()
-    }
-  }, [project.status, project.id, isRetrying, isDownloading])
+  // 移除自动启动pending状态项目的逻辑，改为用户手动触发
+  // 用户需要通过点击重试按钮来启动项目处理
   
   // 计算进度百分比
   const progressPercent = project.status === 'completed' ? 100 : 
@@ -442,9 +437,20 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project, onDelete, onRetry, o
                 transition: 'opacity 0.3s ease'
               }}
             >
-              {/* 失败状态：只显示重试和删除按钮 */}
+              {/* 失败状态：显示重试次数、重试和删除按钮 */}
               {normalizedStatus === 'failed' ? (
                 <>
+                  <Text style={{ 
+                    fontSize: '10px', 
+                    color: '#ff4d4f',
+                    marginRight: '4px',
+                    lineHeight: '20px'
+                  }}>
+                    {project.retry_count !== undefined && project.max_retries !== undefined 
+                      ? `${project.retry_count}/${project.max_retries}` 
+                      : ''}
+                  </Text>
+                  
                   <Button
                     type="text"
                     icon={<ReloadOutlined />}

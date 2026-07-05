@@ -58,6 +58,8 @@ export interface Project {
   current_step?: number
   total_steps?: number
   error_message?: string
+  retry_count?: number
+  max_retries?: number
 }
 
 interface ProjectStore {

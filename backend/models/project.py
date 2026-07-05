@@ -119,6 +119,29 @@ class Project(BaseModel):
         comment="项目完成时间"
     )
     
+    # 重试次数
+    retry_count = Column(
+        Integer, 
+        default=0,
+        nullable=False,
+        comment="重试次数"
+    )
+    
+    # 错误信息
+    error_message = Column(
+        Text, 
+        nullable=True, 
+        comment="错误信息"
+    )
+    
+    # 最大重试次数
+    max_retries = Column(
+        Integer, 
+        default=5,
+        nullable=False,
+        comment="最大重试次数"
+    )
+    
     # 关联关系
     clips = relationship(
         "Clip", 

@@ -181,7 +181,7 @@ class TextProcessor:
     @staticmethod
     def parse_srt(srt_path: Path) -> List[Dict]:
         """
-        解析SRT字幕文件
+        解析SRT字幕文件，兼容标准SRT格式和纯文本格式
         
         Args:
             srt_path: SRT文件路径
@@ -213,13 +213,84 @@ class TextProcessor:
                     'index': sub.index
                 })
 
-            if not subtitles:
-                logger.warning(f"成功打开SRT文件但未能解析出任何字幕内容: {srt_path}")
+            if subtitles:
+                return subtitles
+            else:
+                logger.warning(f"pysrt解析SRT文件未能获取字幕内容，尝试纯文本格式解析: {srt_path}")
+                return TextProcessor._parse_plain_text_as_srt(srt_path)
+                
+        except Exception as e:
+            logger.warning(f"使用pysrt解析SRT文件失败，尝试纯文本格式解析: {e}")
+            return TextProcessor._parse_plain_text_as_srt(srt_path)
+    
+    @staticmethod
+    def _parse_plain_text_as_srt(srt_path: Path) -> List[Dict]:
+        """
+        将纯文本文件解析为SRT格式（自动分配时间戳）
+        
+        Args:
+            srt_path: 文件路径
+            
+        Returns:
+            字幕数据列表
+        """
+        try:
+            with open(srt_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+            
+            if not content.strip():
+                logger.warning("纯文本内容为空")
+                return []
+            
+            sentences = re.split(r'[。！？；\n]+', content)
+            sentences = [s.strip() for s in sentences if s.strip()]
+            
+            if not sentences:
+                logger.warning("无法从纯文本中提取句子")
+                return []
+            
+            logger.info(f"从纯文本中提取了 {len(sentences)} 个句子")
+            
+            subtitles = []
+            duration_per_sentence = 3.0
+            current_time = 0.0
+            
+            for i, sentence in enumerate(sentences):
+                start_time_str = TextProcessor._seconds_to_srt_time(current_time)
+                end_time_str = TextProcessor._seconds_to_srt_time(current_time + duration_per_sentence)
+                
+                subtitles.append({
+                    'start_time': start_time_str,
+                    'end_time': end_time_str,
+                    'text': sentence,
+                    'index': i + 1
+                })
+                
+                current_time += duration_per_sentence
             
             return subtitles
+            
         except Exception as e:
-            logger.error(f"使用pysrt解析SRT文件'{srt_path}'时发生未知错误: {e}", exc_info=True)
+            logger.error(f"解析纯文本文件失败: {e}")
             return []
+    
+    @staticmethod
+    def _seconds_to_srt_time(seconds: float) -> str:
+        """
+        将秒数转换为SRT时间格式
+        
+        Args:
+            seconds: 秒数
+            
+        Returns:
+            SRT时间格式字符串 (HH:MM:SS,mmm)
+        """
+        hours = int(seconds // 3600)
+        minutes = int((seconds % 3600) // 60)
+        secs = int(seconds % 60)
+        milliseconds = int((seconds % 1) * 1000)
+        
+        return f"{hours:02d}:{minutes:02d}:{secs:02d},{milliseconds:03d}"
     
     @staticmethod
     def extract_text_by_time_range(text: str, srt_data: List[Dict], 

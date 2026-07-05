@@ -52,12 +52,12 @@ class SimplePipelineAdapter:
                     logger.error(f"视频文件不存在: {video_path}")
                     return None
                 
-                logger.info("尝试使用Whisper本地模型生成字幕")
+                logger.info("尝试自动选择最佳语音识别方法生成字幕")
                 output_path = metadata_dir / f"{video_file_path.stem}.srt"
                 srt_path = generate_subtitle_for_video(
                     video_file_path,
                     output_path=output_path,
-                    method="whisper_local",
+                    method="auto",
                     model="base",
                     language="auto"
                 )

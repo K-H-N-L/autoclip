@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     api_model_name: str = Field(default='qwen-plus', validation_alias=AliasChoices('API_MODEL_NAME'))
     api_max_tokens: int = Field(default=4096, validation_alias=AliasChoices('API_MAX_TOKENS'))
     api_timeout: int = Field(default=30, validation_alias=AliasChoices('API_TIMEOUT'))
+    api_base_url: str = Field(default='https://dashscope.aliyuncs.com', validation_alias=AliasChoices('API_BASE_URL'))
     processing_chunk_size: int = Field(default=5000, validation_alias=AliasChoices('PROCESSING_CHUNK_SIZE'))
     processing_min_score_threshold: float = Field(default=0.7, validation_alias=AliasChoices('PROCESSING_MIN_SCORE_THRESHOLD'))
     processing_max_clips_per_collection: int = Field(default=5, validation_alias=AliasChoices('PROCESSING_MAX_CLIPS_PER_COLLECTION'))

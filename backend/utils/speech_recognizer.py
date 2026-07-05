@@ -185,9 +185,13 @@ class SpeechRecognizer:
     def _check_aliyun_speech_availability(self) -> bool:
         """检查阿里云语音识别是否可用"""
         try:
-            # 检查配置中的API Key
-            # 这里可以检查环境变量或者配置对象中的API Key
-            access_key = os.getenv("ALIYUN_API_KEY") or (self.config.aliyun_access_key if hasattr(self, 'config') else None)
+            access_key = os.getenv("ALIYUN_API_KEY") or os.getenv("API_DASHSCOPE_API_KEY") or (self.config.aliyun_access_key if hasattr(self, 'config') else None)
+            if not access_key:
+                try:
+                    from backend.core.config import get_api_key
+                    access_key = get_api_key()
+                except ImportError:
+                    pass
             return bool(access_key)
         except Exception:
             return False
@@ -211,8 +215,8 @@ class SpeechRecognizer:
             if result.returncode != 0:
                 raise SpeechRecognitionError("ffmpeg不可用，请安装ffmpeg")
             
-            # 生成音频文件路径
-            audio_filename = f"{video_path.stem}_audio.wav"
+            # 生成音频文件路径（使用OPUS压缩格式减小文件大小）
+            audio_filename = f"{video_path.stem}_audio.opus"
             audio_path = output_dir / audio_filename
             
             # 如果音频文件已存在，直接返回
@@ -222,14 +226,15 @@ class SpeechRecognizer:
             
             logger.info(f"正在从视频提取音频: {video_path} -> {audio_path}")
             
-            # 使用ffmpeg提取音频
+            # 使用ffmpeg提取音频（使用OPUS压缩格式，低比特率以满足API限制）
             cmd = [
                 ffmpeg_bin,
                 '-i', str(video_path),
                 '-vn',  # 不处理视频流
-                '-acodec', 'pcm_s16le',  # 使用PCM 16位编码
+                '-acodec', 'libopus',  # 使用OPUS压缩编码
                 '-ar', '16000',  # 采样率16kHz
                 '-ac', '1',  # 单声道
+                '-b:a', '32k',  # 比特率32kbps（满足API 6MB限制）
                 '-y',  # 覆盖输出文件
                 str(audio_path)
             ]
@@ -529,56 +534,177 @@ class SpeechRecognizer:
             # 提取音频文件
             audio_path = self._extract_audio_from_video(video_path, output_path.parent)
             
-            # 使用阿里云语音识别API
-            # 注意：这里使用阿里云百炼的语音识别服务，默认使用qwen3-asr-flash模型
+            # 获取API密钥
+            api_key = os.getenv("ALIYUN_API_KEY") or os.getenv("API_DASHSCOPE_API_KEY") or config.aliyun_access_key
+            if not api_key:
+                try:
+                    from backend.core.config import get_api_key
+                    api_key = get_api_key()
+                except ImportError:
+                    pass
+            
+            if not api_key:
+                raise SpeechRecognitionError("未配置阿里云API密钥")
+            
+            # 使用OpenAI兼容模式调用语音识别
             import requests
             import base64
             
-            # 读取音频文件并编码
+            api_base_url = os.getenv("API_BASE_URL", "https://dashscope.aliyuncs.com")
+            
+            audio_size = audio_path.stat().st_size
+            logger.info(f"音频文件大小: {audio_size / (1024 * 1024):.2f} MB")
+            
+            # 获取音频时长
+            audio_duration = 0
+            try:
+                ffprobe_result = subprocess.run(
+                    ['ffprobe', '-v', 'quiet', '-print_format', 'json', '-show_entries', 'format=duration', str(audio_path)],
+                    capture_output=True, text=True, timeout=30
+                )
+                if ffprobe_result.returncode == 0:
+                    ffprobe_data = json.loads(ffprobe_result.stdout)
+                    audio_duration = float(ffprobe_data.get('format', {}).get('duration', 0))
+            except:
+                pass
+            
+            logger.info(f"音频时长: {audio_duration:.2f}秒")
+            
+            # 读取音频文件
             with open(audio_path, 'rb') as audio_file:
-                audio_data = base64.b64encode(audio_file.read()).decode('utf-8')
+                audio_bytes = audio_file.read()
             
-            # 准备请求数据
-            request_data = {
-                "model": "qwen3-asr-flash",  # 使用最新的ASR模型
-                "input": {
-                    "audio": f"data:audio/wav;base64,{audio_data}"
-                },
-                "parameters": {
-                    "format": "srt",  # 输出SRT格式
-                    "enable_timestamps": config.enable_timestamps,
-                    "enable_punctuation": config.enable_punctuation
+            audio_base64 = base64.b64encode(audio_bytes).decode('utf-8')
+            
+            # 根据文件大小决定是否分片
+            if audio_size <= 5 * 1024 * 1024 and audio_duration <= 180:
+                logger.info("使用OpenAI兼容模式直接发送音频")
+                
+                request_data = {
+                    'model': 'qwen3-asr-flash',
+                    'messages': [
+                        {
+                            'role': 'user',
+                            'content': [
+                                {
+                                    'type': 'input_audio',
+                                    'input_audio': f'data:audio/opus;base64,{audio_base64}'
+                                }
+                            ]
+                        }
+                    ],
+                    'stream': False,
+                    'asr_options': {
+                        'language': 'zh'
+                    }
                 }
-            }
-            
-            # 发送请求到阿里云百炼API
-            headers = {
-                'Authorization': f'Bearer {config.aliyun_access_key}',
-                'Content-Type': 'application/json'
-            }
-            
-            response = requests.post(
-                'https://dashscope.aliyuncs.com/api/v1/services/aigc/audio/asr',
-                headers=headers,
-                json=request_data,
-                timeout=config.timeout if config.timeout > 0 else 300
-            )
-            
-            if response.status_code == 200:
-                result = response.json()
-                if result.get('output', {}).get('text'):
-                    # 保存字幕文件
-                    subtitle_content = result['output']['text']
+                
+                response = requests.post(
+                    f'{api_base_url}/compatible-mode/v1/chat/completions',
+                    headers={
+                        'Authorization': f'Bearer {api_key}',
+                        'Content-Type': 'application/json'
+                    },
+                    json=request_data,
+                    timeout=config.timeout if config.timeout > 0 else 300
+                )
+                
+                if response.status_code == 200:
+                    result = response.json()
+                    if result.get('choices', []) and result['choices'][0].get('message', {}).get('content'):
+                        subtitle_content = result['choices'][0]['message']['content']
+                        with open(output_path, 'w', encoding='utf-8') as f:
+                            f.write(subtitle_content)
+                        
+                        logger.info(f"阿里云语音识别字幕生成成功: {output_path}")
+                        return output_path
+                    else:
+                        raise SpeechRecognitionError("阿里云语音识别返回结果为空")
+                else:
+                    error_detail = response.json().get('error', {}).get('message', '未知错误') if response.headers.get('content-type', '').startswith('application/json') else response.text
+                    raise SpeechRecognitionError(f"阿里云语音识别API调用失败: {response.status_code} - {error_detail}")
+            else:
+                logger.info("音频文件较大，需要分片处理")
+                
+                # 使用ffmpeg将音频分片
+                chunk_duration = 180
+                chunks = []
+                
+                import math
+                num_chunks = math.ceil(audio_duration / chunk_duration)
+                
+                for i in range(num_chunks):
+                    start_time = i * chunk_duration
+                    chunk_path = audio_path.parent / f"{audio_path.stem}_chunk{i}.opus"
+                    
+                    subprocess.run([
+                        'ffmpeg', '-i', str(audio_path),
+                        '-ss', str(start_time),
+                        '-t', str(chunk_duration),
+                        '-vn', '-acodec', 'libopus', '-ar', '16000', '-ac', '1', '-b:a', '32k',
+                        '-y', str(chunk_path)
+                    ], capture_output=True, timeout=300)
+                    
+                    chunks.append(chunk_path)
+                
+                subtitle_content = ""
+                
+                for i, chunk_path in enumerate(chunks):
+                    logger.info(f"处理音频分片 {i+1}/{len(chunks)}")
+                    
+                    with open(chunk_path, 'rb') as chunk_file:
+                        chunk_base64 = base64.b64encode(chunk_file.read()).decode('utf-8')
+                    
+                    request_data = {
+                        'model': 'qwen3-asr-flash',
+                        'messages': [
+                            {
+                                'role': 'user',
+                                'content': [
+                                    {
+                                        'type': 'input_audio',
+                                        'input_audio': f'data:audio/opus;base64,{chunk_base64}'
+                                    }
+                                ]
+                            }
+                        ],
+                        'stream': False,
+                        'asr_options': {
+                            'language': 'zh'
+                        }
+                    }
+                    
+                    response = requests.post(
+                        f'{api_base_url}/compatible-mode/v1/chat/completions',
+                        headers={
+                            'Authorization': f'Bearer {api_key}',
+                            'Content-Type': 'application/json'
+                        },
+                        json=request_data,
+                        timeout=config.timeout if config.timeout > 0 else 300
+                    )
+                    
+                    if response.status_code == 200:
+                        result = response.json()
+                        if result.get('choices', []) and result['choices'][0].get('message', {}).get('content'):
+                            chunk_text = result['choices'][0]['message']['content']
+                            subtitle_content += chunk_text + "\n"
+                        else:
+                            logger.warning(f"分片 {i+1} 返回结果为空")
+                    else:
+                        error_detail = response.json().get('error', {}).get('message', '未知错误') if response.headers.get('content-type', '').startswith('application/json') else response.text
+                        logger.warning(f"分片 {i+1} 处理失败: {response.status_code} - {error_detail}")
+                    
+                    chunk_path.unlink()
+                
+                if subtitle_content:
                     with open(output_path, 'w', encoding='utf-8') as f:
                         f.write(subtitle_content)
                     
                     logger.info(f"阿里云语音识别字幕生成成功: {output_path}")
                     return output_path
                 else:
-                    raise SpeechRecognitionError("阿里云语音识别返回结果为空")
-            else:
-                error_detail = response.json().get('message', '未知错误') if response.headers.get('content-type', '').startswith('application/json') else response.text
-                raise SpeechRecognitionError(f"阿里云语音识别API调用失败: {response.status_code} - {error_detail}")
+                    raise SpeechRecognitionError("所有分片处理后返回结果为空")
             
         except Exception as e:
             error_msg = f"阿里云语音识别生成字幕时发生错误: {e}"
@@ -688,13 +814,12 @@ def generate_subtitle_for_video(video_path: Path, output_path: Optional[Path] = 
         # 自动选择最佳方法
         available_methods = recognizer.get_available_methods()
         
-        # 按优先级选择方法（Whisper本地优先，因为免费且离线）
         priority_methods = [
+            SpeechRecognitionMethod.ALIYUN_SPEECH,
             SpeechRecognitionMethod.WHISPER_LOCAL,
             SpeechRecognitionMethod.OPENAI_API,
             SpeechRecognitionMethod.AZURE_SPEECH,
             SpeechRecognitionMethod.GOOGLE_SPEECH,
-            SpeechRecognitionMethod.ALIYUN_SPEECH,
             SpeechRecognitionMethod.CUSTOM_API
         ]
         

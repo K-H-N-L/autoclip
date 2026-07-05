@@ -19,6 +19,8 @@ interface ProcessingStatus {
   step_name: string
   progress: number
   error_message?: string
+  retry_count?: number
+  max_retries?: number
 }
 
 interface TaskProgressModalProps {
@@ -58,12 +60,14 @@ const TaskProgressModal: React.FC<TaskProgressModalProps> = ({
         const statusData = await projectApi.getProcessingStatus(projectId)
         setStatus(statusData)
         
-        // 更新项目状态
+        //# 更新项目状态
         updateProject(projectId, {
           status: statusData.status,
           current_step: statusData.current_step,
           total_steps: statusData.total_steps,
-          error_message: statusData.error_message
+          error_message: statusData.error_message,
+          retry_count: statusData.retry_count,
+          max_retries: statusData.max_retries
         })
         
         // 如果处理完成，通知父组件
@@ -227,7 +231,21 @@ const TaskProgressModal: React.FC<TaskProgressModalProps> = ({
             {status.status === 'error' && status.error_message && (
               <Alert
                 message="处理失败"
-                description={status.error_message}
+                description={
+                  <div>
+                    <p>{status.error_message}</p>
+                    {status.retry_count !== undefined && status.max_retries !== undefined && (
+                      <p style={{ marginTop: '8px', color: '#666', fontSize: '14px' }}>
+                        重试次数: {status.retry_count} / {status.max_retries}
+                        {status.retry_count >= status.max_retries && (
+                          <span style={{ color: '#ff4d4f', marginLeft: '8px' }}>
+                            （已达最大重试次数，请手动检查后重试）
+                          </span>
+                        )}
+                      </p>
+                    )}
+                  </div>
+                }
                 type="error"
                 showIcon
               />

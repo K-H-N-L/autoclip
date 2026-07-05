@@ -415,28 +415,27 @@ async def process_download_task(task_id: str, request: BilibiliDownloadRequest, 
             # 保存项目更新
             db.commit()
             
-            # 检查字幕文件是否存在，如果不存在则标记项目为失败
+            # 检查字幕文件是否存在
             srt_file_path = raw_dir / "input.srt"
             if not srt_file_path.exists():
-                logger.error(f"字幕文件不存在: {srt_file_path}，项目将标记为失败状态")
+                logger.warning(f"字幕文件不存在: {srt_file_path}，项目将进入等待字幕状态")
                 from ...schemas.project import ProjectStatus
-                project.status = ProjectStatus.FAILED
+                project.status = ProjectStatus.PENDING
                 if not project.processing_config:
                     project.processing_config = {}
-                project.processing_config["error_message"] = "字幕文件不存在且Whisper生成失败"
+                project.processing_config["error_message"] = "字幕文件不存在，语音识别生成失败，请上传字幕文件后手动启动处理"
                 db.commit()
                 
-                # 更新任务状态为失败
-                download_tasks[task_id].status = "failed"
-                download_tasks[task_id].error_message = "字幕文件不存在且Whisper生成失败"
-                download_tasks[task_id].progress = 0.0
+                # 更新任务状态为完成（下载已完成，只是字幕缺失）
+                download_tasks[task_id].status = "completed"
+                download_tasks[task_id].progress = 100.0
                 download_tasks[task_id].project_id = str(project.id)
                 download_tasks[task_id].updated_at = datetime.now().isoformat()
                 
-                # 更新项目下载进度为失败
-                await update_project_download_progress(project_id, 0.0, "下载失败：字幕文件不存在")
+                # 更新项目下载进度为完成，但提示需要字幕
+                await update_project_download_progress(project_id, 100.0, "下载完成，需要上传字幕后手动启动处理")
                 
-                logger.info(f"B站下载任务失败: {task_id}, 项目ID: {project.id}, 原因: 字幕文件不存在")
+                logger.info(f"B站下载任务完成（无字幕）: {task_id}, 项目ID: {project.id}")
                 return
             
             # 更新项目下载进度为完成

@@ -120,8 +120,14 @@ class LLMManager:
             
             
             if api_key:
+                provider_kwargs = {}
+                api_base_url = self.settings.get("api_base_url")
+                if api_base_url:
+                    provider_kwargs["api_base_url"] = api_base_url
+                    logger.info(f"使用自定义API地址: {api_base_url}")
+                
                 self.current_provider = LLMProviderFactory.create_provider(
-                    provider_type, api_key, model_name
+                    provider_type, api_key, model_name, **provider_kwargs
                 )
                 logger.info(f"已初始化{provider_type.value}提供商，模型: {model_name}")
             else:

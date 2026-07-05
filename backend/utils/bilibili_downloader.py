@@ -80,7 +80,9 @@ class BilibiliDownloader:
             r'https?://bilibili\.com/video/[Bb][Vv][0-9A-Za-z]+',
             r'https?://b23\.tv/[0-9A-Za-z]+',
             r'https?://www\.bilibili\.com/video/av\d+',
-            r'https?://bilibili\.com/video/av\d+'
+            r'https?://bilibili\.com/video/av\d+',
+            r'https?://www\.bilibili\.com/bangumi/play/ep\d+',
+            r'https?://bilibili\.com/bangumi/play/ep\d+'
         ]
         
         return any(re.match(pattern, url) for pattern in bilibili_patterns)

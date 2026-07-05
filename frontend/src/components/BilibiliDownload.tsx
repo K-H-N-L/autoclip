@@ -67,7 +67,9 @@ const BilibiliDownload: React.FC<BilibiliDownloadProps> = ({ onDownloadSuccess }
       /^https?:\/\/bilibili\.com\/video\/[Bb][Vv][0-9A-Za-z]+/,
       /^https?:\/\/b23\.tv\/[0-9A-Za-z]+/,
       /^https?:\/\/www\.bilibili\.com\/video\/av\d+/,
-      /^https?:\/\/bilibili\.com\/video\/av\d+/
+      /^https?:\/\/bilibili\.com\/video\/av\d+/,
+      /^https?:\/\/www\.bilibili\.com\/bangumi\/play\/ep\d+/,
+      /^https?:\/\/bilibili\.com\/bangumi\/play\/ep\d+/
     ]
     
     const youtubePatterns = [
@@ -87,7 +89,9 @@ const BilibiliDownload: React.FC<BilibiliDownloadProps> = ({ onDownloadSuccess }
       /^https?:\/\/bilibili\.com\/video\/[Bb][Vv][0-9A-Za-z]+/,
       /^https?:\/\/b23\.tv\/[0-9A-Za-z]+/,
       /^https?:\/\/www\.bilibili\.com\/video\/av\d+/,
-      /^https?:\/\/bilibili\.com\/video\/av\d+/
+      /^https?:\/\/bilibili\.com\/video\/av\d+/,
+      /^https?:\/\/www\.bilibili\.com\/bangumi\/play\/ep\d+/,
+      /^https?:\/\/bilibili\.com\/bangumi\/play\/ep\d+/
     ]
     
     const youtubePatterns = [
